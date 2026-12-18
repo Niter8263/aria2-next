@@ -1,0 +1,24 @@
+# Aria2 运行时生成的文件，不应提交
+aria2.session
+aria2.log
+antileech.log
+antileech.conf
+tracker.log
+upload.log
+move.log
+
+# aria2-next 的断点数据与引擎状态目录
+state/
+
+# 下载产生的临时/控制文件
+*.aria2
+*.torrent
+
+# 编辑器与系统临时文件
+*.swp
+*~
+.DS_Store
+
+# 测试产生的缓存
+__pycache__/
+*.pyc
