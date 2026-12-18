@@ -189,6 +189,13 @@ DELETE_DOT_ARIA2() {
 }
 
 DELETE_TORRENT_FILES() {
+    # aria2-next 的种子元数据保存在 state-dir 里，下载目录下通常根本没有 .torrent 文件。
+    # 先快速检查一遍：没有就直接返回，避免每次任务完成都白等 save-session-interval+1 秒，
+    # 拖慢其它清理动作（未选中文件、空目录等）。
+    if [[ -z "$(find "${DOWNLOAD_DIR}" -maxdepth 1 -type f -name '*.torrent' -print -quit 2>/dev/null)" ]]; then
+        echo -e "$(DATE_TIME) ${INFO} .torrent file does not exist."
+        return 0
+    fi
     sleep $(($SAVE_SESSION_INTERVAL + 1))
     if [[ -f "${ARIA2_SESSION}" ]]; then
         # 必须逐个文件判断。原实现 for x in "${TORRENT_FILES}" 会给多行变量加引号，
@@ -212,7 +219,7 @@ DELETE_TORRENT_FILES() {
             fi
         done < <(find "${DOWNLOAD_DIR}" -maxdepth 1 -type f -name '*.torrent')
         [[ ${TORRENT_FOUND} -eq 0 ]] &&
-            echo -e "$(DATE_TIME) ${WARRING} .torrent file does not exist."
+            echo -e "$(DATE_TIME) ${INFO} .torrent file does not exist."
     else
         echo -e "$(DATE_TIME) ${ERROR} '${ARIA2_SESSION}' does not exist."
     fi
@@ -237,10 +244,13 @@ DELETE_DOT_TORRENT() {
 
 DELETE_EMPTY_DIR() {
     if [[ "${DELETE_EMPTY_DIR}" = "true" ]]; then
-        echo -e "$(DATE_TIME) ${INFO} Deleting empty directory ..."
         if [[ "${DOWNLOAD_DIR}" =~ "${ARIA2_DOWNLOAD_DIR}" ]]; then
+            # 目录可能已被上层程序或另一个钩子删掉，find 前先判断，避免日志里报 No such file or directory
+            [[ -d "${ARIA2_DOWNLOAD_DIR}" ]] || return 0
+            echo -e "$(DATE_TIME) ${INFO} Deleting empty directory ..."
             find "${ARIA2_DOWNLOAD_DIR}" -depth ! -path "${ARIA2_DOWNLOAD_DIR}" -type d -empty -exec rm -vrf {} \;
-        else
+        elif [[ -d "${DOWNLOAD_DIR}" ]]; then
+            echo -e "$(DATE_TIME) ${INFO} Deleting empty directory ..."
             find "${DOWNLOAD_DIR}" -depth -type d -empty -exec rm -vrf {} \;
         fi
     fi

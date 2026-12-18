@@ -1552,6 +1552,8 @@ Uninstall_aria2() {
             update-rc.d -f aria2 remove >/dev/null 2>&1
         fi
         rm -rf "/etc/init.d/aria2"
+        rm -f "/etc/init.d/aria2c"
+        rm -f /etc/logrotate.d/aria2
         echo && echo "Aria2 卸载完成 !" && echo
     else
         echo && echo "卸载已取消..." && echo

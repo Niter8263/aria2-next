@@ -67,11 +67,6 @@ ARIA2_IS_NEXT() {
 }
 
 DELETE_ON_STOP() {
-    # aria2-next 完成任务时会同时触发 on-download-complete 和 on-download-stop，
-    # 完成状态交给 clean.sh 处理，这里静默跳过，避免日志刷 "Skip delete. Task status invalid: complete"
-    if [[ "${TASK_STATUS}" = "complete" ]]; then
-        return 0
-    fi
     if [[ "${TASK_STATUS}" = "error" && "${DELETE_ON_ERROR}" = "true" ]] || [[ "${TASK_STATUS}" = "removed" && "${DELETE_ON_REMOVED}" = "true" ]]; then
         if [[ -f "${TASK_PATH}.aria2" ]] || ARIA2_IS_NEXT; then
             echo -e "$(DATE_TIME) ${INFO} Download task ${TASK_STATUS}, deleting files..."
@@ -102,6 +97,12 @@ DELETE_FILE() {
         GET_DOWNLOAD_DIR
         GET_TASK_STATUS
         CONVERSION_PATH
+        # aria2-next 完成任务时会同时触发 on-download-complete 和 on-download-stop。
+        # 完成状态下的清理统一交给 clean.sh（或 move.sh 等完成钩子），这里直接退出：
+        # 不再重复跑 .torrent/空目录清理，也不刷 "Skip delete" 警告和重复日志。
+        if [[ "${TASK_STATUS}" = "complete" ]]; then
+            exit 0
+        fi
         DELETE_ON_STOP
         DELETE_DOT_TORRENT
         DELETE_EMPTY_DIR
