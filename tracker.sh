@@ -131,6 +131,72 @@ ADD_TRACKERS_LOCAL_RPC() {
     fi
 }
 
+# 同步刷新 ED2K 的 server.met / nodes.dat（路径从 aria2.conf 的 ed2k-server-list / ed2k-node-list 读取）。
+# aria2-next 的 ED2K 列表只在启动时加载、没有 RPC 热更新接口，所以：
+#   - 文件有变化且 aria2 当前没有活动/排队任务时，自动重启 aria2 让新列表生效；
+#   - 有任务时只更新文件并写待生效标记，之后每天的定时任务会继续检查，
+#     一旦空闲就自动重启加载，不需要一直等“下一次文件变化”。
+ED2K_RPC_IS_IDLE() {
+    local conf=$1 port secret payload_active payload_wait resp
+    port=$(grep ^rpc-listen-port "${conf}" | tail -1 | cut -d= -f2-)
+    secret=$(grep ^rpc-secret "${conf}" | tail -1 | cut -d= -f2-)
+    [[ -n ${port} ]] || return 1
+    if [[ -n ${secret} ]]; then
+        payload_active='{"jsonrpc":"2.0","id":"P3TERX","method":"aria2.tellActive","params":["token:'"${secret}"'"]}'
+        payload_wait='{"jsonrpc":"2.0","id":"P3TERX","method":"aria2.tellWaiting","params":["token:'"${secret}"'",0,1]}'
+    else
+        payload_active='{"jsonrpc":"2.0","id":"P3TERX","method":"aria2.tellActive","params":[]}'
+        payload_wait='{"jsonrpc":"2.0","id":"P3TERX","method":"aria2.tellWaiting","params":[0,1]}'
+    fi
+    resp=$(curl -fsS --max-time 5 "http://127.0.0.1:${port}/jsonrpc" -H 'Content-Type: application/json' -d "${payload_active}" 2>/dev/null) || return 1
+    echo "${resp}" | grep -q '"result"[[:space:]]*:[[:space:]]*\[\]' || return 1
+    resp=$(curl -fsS --max-time 5 "http://127.0.0.1:${port}/jsonrpc" -H 'Content-Type: application/json' -d "${payload_wait}" 2>/dev/null) || return 1
+    echo "${resp}" | grep -q '"result"[[:space:]]*:[[:space:]]*\[\]'
+}
+
+UPDATE_ED2K_LISTS() {
+    local conf=$1 key path url tmp changed=0 pending="/tmp/aria2-ed2k-list.pending"
+    [[ -f ${conf} ]] || return 0
+    for item in "ed2k-server-list|https://upd.emule-security.org/server.met" "ed2k-node-list|https://upd.emule-security.org/nodes.dat"; do
+        key="${item%%|*}"
+        url="${item#*|}"
+        path=$(grep "^${key}=" "${conf}" | tail -1 | cut -d= -f2-)
+        [[ -n ${path} ]] || continue
+        [[ -d "$(dirname "${path}")" ]] || continue
+        tmp=$(mktemp) || continue
+        if curl -fsSL --connect-timeout 5 --max-time 20 --retry 2 -o "${tmp}" "${url}" 2>/dev/null && [[ -s ${tmp} ]]; then
+            if ! cmp -s "${tmp}" "${path}" 2>/dev/null; then
+                mv -f "${tmp}" "${path}"
+                echo -e "$(DATE_TIME) ${INFO} ED2K list updated: ${path}"
+                changed=1
+            else
+                rm -f "${tmp}"
+            fi
+        else
+            rm -f "${tmp}"
+            echo -e "$(DATE_TIME) ${ERROR} Failed to update ED2K list: ${url}"
+        fi
+    done
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet aria2 2>/dev/null; then
+        if [[ ${changed} = 1 ]]; then
+            if ED2K_RPC_IS_IDLE "${conf}"; then
+                echo -e "$(DATE_TIME) ${INFO} ED2K lists updated, restarting Aria2 to apply ..."
+                systemctl restart aria2 && rm -f "${pending}"
+            else
+                touch "${pending}"
+                echo -e "$(DATE_TIME) ${INFO} ED2K lists updated; Aria2 has active tasks, deferred restart (will retry next daily run)."
+            fi
+        elif [[ -f ${pending} ]]; then
+            if ED2K_RPC_IS_IDLE "${conf}"; then
+                echo -e "$(DATE_TIME) ${INFO} ED2K lists pending from earlier update, restarting Aria2 to apply ..."
+                systemctl restart aria2 && rm -f "${pending}"
+            else
+                echo -e "$(DATE_TIME) ${INFO} ED2K lists still pending; Aria2 has active tasks, keep waiting."
+            fi
+        fi
+    fi
+}
+
 command -v curl >/dev/null 2>&1 || {
     echo -e "$(DATE_TIME) ${ERROR} curl is not installed."
     exit 1
@@ -151,9 +217,11 @@ elif [ "$2" = "RPC" ]; then
     ADD_TRACKERS
     echo
     ADD_TRACKERS_LOCAL_RPC
+    UPDATE_ED2K_LISTS "${ARIA2_CONF}"
 else
     GET_TRACKERS
     ECHO_TRACKERS
     ADD_TRACKERS
+    UPDATE_ED2K_LISTS "${ARIA2_CONF}"
 fi
 exit 0

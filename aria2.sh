@@ -384,7 +384,34 @@ Download_aria2_conf() {
     chmod +x *.sh
     # 配置文件中含明文 RPC 密钥，收紧权限避免其它用户读取
     chmod 600 "${aria2_conf}" 2>/dev/null
+    Download_ed2k_list
     echo -e "${Info} Aria2 完美配置下载完成！"
+}
+# 下载 ED2K 的服务器列表与 Kad 节点列表（失败不阻断安装，仅提示手动放置）
+Download_ed2k_list() {
+    local name url tmp
+    for item in "server.met|https://upd.emule-security.org/server.met" "nodes.dat|https://upd.emule-security.org/nodes.dat"; do
+        name="${item%%|*}"
+        url="${item#*|}"
+        if [[ -s "${aria2_conf_dir}/${name}" ]]; then
+            echo -e "${Info} ED2K 节点文件 ${name} 已存在，保留本地版本（不做覆盖）。"
+            continue
+        fi
+        tmp=$(mktemp) || continue
+        if wget -t2 -T15 --connect-timeout=10 -q -O "${tmp}" "${url}" && [[ -s ${tmp} ]]; then
+            mv -f "${tmp}" "${aria2_conf_dir}/${name}"
+            echo -e "${Info} ED2K 节点文件 ${name} 下载完成。"
+        else
+            # HTTP 备用（部分环境 HTTPS 证书链有问题）
+            if wget -t2 -T15 --connect-timeout=10 -q -O "${tmp}" "${url/https:\/\//http://}" && [[ -s ${tmp} ]]; then
+                mv -f "${tmp}" "${aria2_conf_dir}/${name}"
+                echo -e "${Info} ED2K 节点文件 ${name} 下载完成（HTTP）。"
+            else
+                rm -f "${tmp}"
+                echo -e "${Tip} ED2K 节点文件 ${name} 下载失败；ED2K 功能需要手动下载并放到 ${aria2_conf_dir}/${name}。"
+            fi
+        fi
+    done
 }
 Service_aria2() {
     if check_systemd; then
@@ -1380,6 +1407,9 @@ Read_config() {
         aria2_bt_port=$(echo -e "${conf_text}" | grep "^listen-port=" | awk -F "=" '{print $NF}')
         # aria2-next 没有 dht-listen-port 选项，DHT 与 BT 共用 listen-port
         aria2_dht_port=${aria2_bt_port}
+        # ED2K 端口为 aria2-next 新增，旧配置可能没有，未配置时为空、不放行
+        aria2_ed2k_port=$(echo -e "${conf_text}" | grep "^ed2k-listen-port=" | awk -F "=" '{print $NF}')
+        aria2_ed2k_udp_port=$(echo -e "${conf_text}" | grep "^ed2k-udp-listen-port=" | awk -F "=" '{print $NF}')
         # 关键参数缺失时直接报错退出：否则空值会被拼进 iptables 命令导致语法错误，
         # 或让后续逻辑拿到空端口。仅在校验模式下容忍缺失（卸载流程会调用）。
         if [[ ${status_type} != "un" ]]; then
@@ -1578,15 +1608,19 @@ Add_iptables() {
         done
         firewall-cmd --permanent --add-port=${aria2_bt_port}/tcp >/dev/null 2>&1
         firewall-cmd --permanent --add-port=${aria2_dht_port}/udp >/dev/null 2>&1
+        [[ -n ${aria2_ed2k_port} ]] && firewall-cmd --permanent --add-port=${aria2_ed2k_port}/tcp >/dev/null 2>&1
+        [[ -n ${aria2_ed2k_udp_port} ]] && firewall-cmd --permanent --add-port=${aria2_ed2k_udp_port}/udp >/dev/null 2>&1
         firewall-cmd --reload >/dev/null 2>&1
         return 0
     fi
-    # RPC 端口仅对内网来源放行；BT/DHT 端口需要外部连通，保持全网放行。
+    # RPC 端口仅对内网来源放行；BT/DHT/ED2K 端口需要外部连通，保持全网放行。
     for source in ${rpc_allow_source}; do
         add_ipt_rule -m state --state NEW -m tcp -p tcp -s ${source} --dport ${aria2_RPC_port} -j ACCEPT
     done
     add_ipt_rule -m state --state NEW -m tcp -p tcp --dport ${aria2_bt_port} -j ACCEPT
     add_ipt_rule -m state --state NEW -m udp -p udp --dport ${aria2_dht_port} -j ACCEPT
+    [[ -n ${aria2_ed2k_port} ]] && add_ipt_rule -m state --state NEW -m tcp -p tcp --dport ${aria2_ed2k_port} -j ACCEPT
+    [[ -n ${aria2_ed2k_udp_port} ]] && add_ipt_rule -m state --state NEW -m udp -p udp --dport ${aria2_ed2k_udp_port} -j ACCEPT
 }
 Del_iptables() {
     if use_firewalld; then
@@ -1596,6 +1630,8 @@ Del_iptables() {
         done
         firewall-cmd --permanent --remove-port=${aria2_bt_port}/tcp >/dev/null 2>&1
         firewall-cmd --permanent --remove-port=${aria2_dht_port}/udp >/dev/null 2>&1
+        [[ -n ${aria2_ed2k_port} ]] && firewall-cmd --permanent --remove-port=${aria2_ed2k_port}/tcp >/dev/null 2>&1
+        [[ -n ${aria2_ed2k_udp_port} ]] && firewall-cmd --permanent --remove-port=${aria2_ed2k_udp_port}/udp >/dev/null 2>&1
         firewall-cmd --reload >/dev/null 2>&1
         return 0
     fi
@@ -1607,6 +1643,8 @@ Del_iptables() {
     done
     iptables -D INPUT -m state --state NEW -m tcp -p tcp --dport ${aria2_bt_port} -j ACCEPT 2>/dev/null
     iptables -D INPUT -m state --state NEW -m udp -p udp --dport ${aria2_dht_port} -j ACCEPT 2>/dev/null
+    [[ -n ${aria2_ed2k_port} ]] && iptables -D INPUT -m state --state NEW -m tcp -p tcp --dport ${aria2_ed2k_port} -j ACCEPT 2>/dev/null
+    [[ -n ${aria2_ed2k_udp_port} ]] && iptables -D INPUT -m state --state NEW -m udp -p udp --dport ${aria2_ed2k_udp_port} -j ACCEPT 2>/dev/null
     return 0
 }
 Save_iptables() {
@@ -1648,7 +1686,7 @@ Set_iptables() {
             systemctl enable iptables >/dev/null 2>&1 || chkconfig --level 2345 iptables on
         else
             echo -e "${Tip} 未检测到 iptables-services 和运行中的 firewalld，防火墙规则无法持久化。"
-            echo -e "      请手动放行 TCP ${aria2_RPC_port:-6800}、TCP ${aria2_bt_port:-51413}、UDP ${aria2_dht_port:-51413}"
+            echo -e "      请手动放行 TCP ${aria2_RPC_port:-6800}、TCP ${aria2_bt_port:-51413}、UDP ${aria2_dht_port:-51413}$([[ -n ${aria2_ed2k_port} ]] && echo "、TCP ${aria2_ed2k_port}")$([[ -n ${aria2_ed2k_udp_port} ]] && echo "、UDP ${aria2_ed2k_udp_port}")"
         fi
     else
         iptables-save >/etc/iptables.up.rules
