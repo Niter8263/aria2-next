@@ -1,0 +1,20 @@
+[Unit]
+Description=Aria2 Next download daemon
+Documentation=https://github.com/Niter8263/aria2-next
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# systemd 不会为服务设置 HOME。aria2-next 的默认路径（state-dir、证书等）依赖它，必须显式设置。
+Environment=HOME=/root
+Environment=LANG=C.UTF-8
+# 日志仍然写回 aria2.sh 里的 aria2_log 路径，保证菜单「查看日志」可用。
+# 这里用 shell 重定向而不是 StandardOutput=append:，是为了兼容 systemd 219（CentOS 7）。
+# 注意：aria2-next 官方 Linux 构建要求 glibc 2.35 及以上，实际可运行环境为 Ubuntu 22.04+ / Debian 12+ 等。
+ExecStart=/bin/sh -c 'exec /usr/local/bin/aria2-next --conf-path=/root/.aria2c/aria2.conf >>/root/.aria2c/aria2.log 2>&1'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
