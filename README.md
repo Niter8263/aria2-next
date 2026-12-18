@@ -1,8 +1,7 @@
 # Aria2 Next 完美脚本
 
-一套基于 [aria2-next](https://github.com/AnInsomniacy/aria2-next) 的 Aria2 配置与管理方案，包含一键安装管理脚本、配置文件、附加功能脚本、反吸血脚本等。本仓库移植自 [Niter8263/aria2](https://github.com/Niter8263/aria2)（原版 aria2 1.36 增强脚本），原仓库保持不变。
+一套基于 [aria2-next](https://github.com/AnInsomniacy/aria2-next) 的 Aria2 配置与管理方案，包含一键安装管理脚本、配置文件、附加功能脚本、反吸血脚本等。本仓库移植自 [Niter8263/aria2](https://github.com/Niter8263/aria2)（原版 aria2 1.36 增强脚本）。
 
-> aria2-next 用 libtorrent 2.1 替换了原版 BT 引擎，并新增 ED2K/Kad、HLS/DASH、Metalink v4 等协议支持，进度数据改存 SQLite（`--state-dir`），不再生成 `.aria2` 控制文件。
 
 ## 功能特性
 
@@ -50,7 +49,6 @@ chmod +x aria2.sh && ./aria2.sh
 
 主程序由脚本从上游 [AnInsomniacy/aria2-next](https://github.com/AnInsomniacy/aria2-next/releases) 的 releases 下载，安装到 `/usr/local/bin/aria2-next`；脚本、配置、服务文件则从本仓库获取。
 
-> 从原 Niter8263/aria2 迁移：原来的 `/root/.aria2c` 里已有旧版 `aria2.conf` 和钩子脚本时，安装脚本默认**不会覆盖**已存在的功能脚本，而 `aria2-next` 遇到旧配置里的废弃选项会直接启动失败。先备份，然后用菜单 `7 → 0` 重置配置（或手动替换 `aria2.conf`），并把 `core`、`clean.sh`、`delete.sh` 换成新仓库版本；脚本检测到旧版 `delete.sh` 时也会给出提示。
 
 ## 其他操作
 
